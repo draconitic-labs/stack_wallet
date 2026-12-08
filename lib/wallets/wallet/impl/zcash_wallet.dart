@@ -656,10 +656,6 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     if (recipients == null || recipients.isEmpty) {
       throw ArgumentError('Zcash requires at least one recipient');
     }
-    if (recipients.length > 1 && (txData.memo ?? '').isNotEmpty) {
-      // One memo cannot be assigned to several recipients.
-      throw ArgumentError('A Zcash memo needs a single recipient');
-    }
     // The forms pass a plain address even when it came from an invoice.
     // Only Send all allows the fee to come out of the amount. A ZIP 321
     // request passed directly with its own amount always asks for that sum.
@@ -688,6 +684,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
           memo: txData.memo,
         ),
       );
+    }
+    // One memo cannot be assigned to several recipients, and the preview of
+    // several shows none, also not one that a recipient's own URI brings.
+    if (resolved.length > 1 && resolved.any((e) => e.memo != null)) {
+      throw ArgumentError('A Zcash memo needs a single recipient');
     }
     // Cancellation stops this caller waiting for the shared refresh.
     _waitingForSync = reportRead;
@@ -763,8 +764,15 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       );
     }
     final outputs = prepared.paymentOutputs;
-    if (outputs.length != recipients.length) {
-      throw StateError('Prepared Zcash output count changed unexpectedly');
+    if (outputs.length != recipients.length ||
+        (!sendAll &&
+            outputs.indexed.any(
+              (entry) =>
+                  BigInt.from(entry.$2.amountZatoshis) !=
+                  recipients[entry.$1].amount.raw,
+            ))) {
+      await _releaseCurrentPrepared();
+      throw const ZcashAmountShortException();
     }
     return txData.copyWith(
       raw: prepared.transactionHex,
@@ -994,6 +1002,13 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       return outcome(send.expiryHeight, answered: send.accepted);
     }
     return null;
+  }
+
+  /// A trade or order must pay the amount it asks for.
+  Future<void> checkPaysExactly(TxData prepared, Amount amount) async {
+    if (prepared.amount == amount) return;
+    await cancelSend(txData: prepared);
+    throw const ZcashAmountShortException();
   }
 
   @override
