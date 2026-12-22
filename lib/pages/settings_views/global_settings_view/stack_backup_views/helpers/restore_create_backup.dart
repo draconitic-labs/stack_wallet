@@ -399,6 +399,9 @@ abstract class SWB {
     }
   }
 
+  @visibleForTesting
+  static const restoreWalletForTesting = _asyncRestore;
+
   static Future<bool> _asyncRestore(
     Tuple2<dynamic, WalletInfo> tuple,
     Prefs prefs,
@@ -488,7 +491,8 @@ abstract class SWB {
         );
 
         await MainDB.instance.isar.writeTxn(() async {
-          await MainDB.instance.isar.frostWalletInfo.put(frostInfo);
+          // One that is restored again has its row already.
+          await MainDB.instance.isar.frostWalletInfo.putByWalletId(frostInfo);
         });
       }
 
@@ -503,6 +507,10 @@ abstract class SWB {
         privateKey: privateKey,
         viewOnlyData: viewOnlyData,
       );
+
+      // Before anything that can fail and is tried again without them: a
+      // rescan does not bring the notes back.
+      await _restoreNotes(walletbackup, info.walletId);
 
       switch (wallet) {
         case EpiccashWallet():
@@ -526,8 +534,15 @@ abstract class SWB {
           break;
 
         case ZcashWallet():
-          // The card's retry needs the wallet, so it is attached before
-          // anything here can throw.
+          // The wallet is kept from here on, also when the rest fails, as a
+          // wallet that is not verified is deleted once the restore ends. If
+          // its card does not try again, it syncs from its birthday when it
+          // is opened.
+          try {
+            await wallet.info.setMnemonicVerified(isar: MainDB.instance.isar);
+          } catch (_) {
+            // Set already.
+          }
           uiState?.update(
             walletId: info.walletId,
             restoringStatus: StackRestoringStatus.restoring,
@@ -536,18 +551,8 @@ abstract class SWB {
           // No Zcash wallet is restored without the Sapling parameters. The
           // restore view asks for them first. Without them, as when the user
           // declined the download or the files were deleted since, the
-          // wallet's card says so and retries. The wallet is kept, as one
-          // whose restore fails later is: if it is not tried again, it syncs
-          // from its birthday when it is opened.
+          // wallet's card says so and retries.
           if (!await ZcashSaplingParameters.instance.isInstalled()) {
-            // The card's retry restores the wallet and not its notes, which
-            // are kept now.
-            await _restoreNotes(walletbackup, info.walletId);
-            try {
-              await wallet.info.setMnemonicVerified(isar: MainDB.instance.isar);
-            } catch (_) {
-              // Set already.
-            }
             throw StateError(
               'A Zcash wallet is restored once the Sapling parameters are on '
               'this device',
@@ -588,12 +593,6 @@ abstract class SWB {
         restoringStatus: StackRestoringStatus.restoring,
         wallet: wallet,
       );
-
-      if (_shouldCancelRestore) {
-        return false;
-      }
-
-      await _restoreNotes(walletbackup, info.walletId);
 
       if (_shouldCancelRestore) {
         return false;
@@ -885,6 +884,7 @@ abstract class SWB {
           stackTrace: s,
         );
       }
+      uiState?.loaded = true;
     }
     return restored;
   }
@@ -976,13 +976,29 @@ abstract class SWB {
 
       if (_shouldCancelRestore) return false;
 
-      managers.add(Tuple2(walletbackup, info));
+      final backedUp = Tuple2<dynamic, WalletInfo>(walletbackup, info);
+      managers.add(backedUp);
 
       walletStates[walletId] = WalletRestoreState(
         coin: coin,
         restoringStatus: StackRestoringStatus.waiting,
         walletId: walletId,
         walletName: walletName,
+        restoreAgain: () async {
+          await _asyncRestore(
+            backedUp,
+            _prefs,
+            nodeService,
+            secureStorageInterface,
+            uiState,
+          );
+          final wallet = uiState!.getWalletRestoreState(walletId).wallet;
+          if (wallet != null) {
+            await Wallets.sharedInstance.loadAfterStackRestore(_prefs, [
+              wallet,
+            ], Util.isDesktop);
+          }
+        },
       );
     }
 
