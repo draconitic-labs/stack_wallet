@@ -283,6 +283,10 @@ abstract class SWB {
         backupWallet['id'] = wallet.walletId;
         backupWallet['isFavorite'] = wallet.info.isFavourite;
         backupWallet['otherDataJsonString'] = wallet.info.otherDataJsonString;
+        if (wallet is ZcashWallet) {
+          final accounts = await wallet.backupZcashAccounts();
+          if (accounts != null) backupWallet['zip32AccountsV1'] = accounts;
+        }
 
         if (wallet is ViewOnlyOptionInterface && wallet.isViewOnly) {
           backupWallet['viewOnlyWalletDataKey'] =
@@ -559,6 +563,7 @@ abstract class SWB {
             );
           }
           await wallet.init(isRestore: true);
+          await wallet.restoreZcashAccounts(walletbackup['zip32AccountsV1']);
           break;
 
         default:

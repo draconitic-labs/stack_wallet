@@ -1762,13 +1762,16 @@ void main() {
       reading--;
       return _sendsWithMemos(memos);
     };
+    // Closing invalidates the source immediately, even when a native
+    // preparation still holds the send lock. Its result must be discarded.
+    final rejected = expectLater(preparing, throwsStateError);
     final closed = wallet.exit();
     final read = Future.wait(memos.keys.map(wallet.memoOf));
     await pumpEventQueue();
     expect(most, 0);
     finish.complete();
     await closed;
-    await preparing;
+    await rejected;
     expect(await read, ['for alice', 'for bob']);
     expect(most, 1);
   });
