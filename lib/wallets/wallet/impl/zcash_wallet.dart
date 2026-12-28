@@ -871,7 +871,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> implements AccountsInterface {
         rethrow;
       }
     }
-    await _accounts.open(seed.seedHex, fingerprint, derived.ua);
+    await _accounts.open(opened, seed.seedHex, fingerprint, derived.ua);
     await _storeRows(opened, super.init);
   }
 
@@ -906,7 +906,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> implements AccountsInterface {
       txData.zcashSendAll &&
       recipients.length == 1 &&
       recipients.single.amount.raw ==
-          accountSession.selected?.balance.spendable.raw &&
+          _accounts.spendable(txData.accountSource) &&
       !recipients.single.address.toLowerCase().startsWith('zcash:');
 
   /// [prepare], whose refusal of a payment for notes it does not hold is
@@ -995,7 +995,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> implements AccountsInterface {
       BigInt.zero,
       (sum, recipient) => sum + recipient.amount.raw,
     );
-    final spendable = info.cachedBalance.spendable.raw;
+    final spendable = _accounts.spendable(txData.accountSource);
     final fees = _feesAt(_feeTip);
     final fee = BigInt.from(fees.minimum);
     final sendAll = _sendAll(txData, recipients);
@@ -3008,6 +3008,13 @@ class ZcashWallet extends Bip39Wallet<Zcash> implements AccountsInterface {
             if (store == null) {
               throw StateError(
                 'Zcash rescan requires an initialized sync checkpoint',
+              );
+            }
+            if (_accounts.fingerprints.isEmpty) {
+              // With no authenticated accounts the reservation check below
+              // would skip every send. Never reset a database in this state.
+              throw const ZcashStatePersistenceException(
+                'The Zcash wallet accounts are unavailable',
               );
             }
             try {
